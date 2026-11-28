@@ -24,7 +24,8 @@
 #define MAX_EPOLL_EVENTS 32
 #define DEFAULT_BUFFER_SIZE 100000 // 100 KB
 #define DEFAULT_PIPE_BUFF_THRESH 1000000
-#define DEFAULT_NULLS_THRESH 32
+#define DEFAULT_NULLS_THRESH 32     
+#define SERVER_NAME "eXpServer"
 
 // Error Constants
 #define OK 0            // Success
@@ -65,6 +66,7 @@ typedef struct xps_pipe_sink_s xps_pipe_sink_t;
 typedef struct xps_session_s xps_session_t;
 typedef struct xps_http_req_s xps_http_req_t;
 typedef struct xps_keyval_s xps_keyval_t;
+typedef struct xps_http_res_s xps_http_res_t;
 
 //Function typedefs
 typedef void (*xps_handler_t)(void *ptr);
@@ -84,5 +86,6 @@ typedef void (*xps_handler_t)(void *ptr);
 #include "disk/xps_file.h"
 #include "http/xps_http.h"
 #include "http/xps_http_req.h"
+#include "http/xps_http_res.h"
 
 #endif  

@@ -405,64 +405,125 @@ static bool session_set_response(xps_session_t *session, const char *response) {
     return true;
 }
 
+
 void session_process_request(xps_session_t *session) {
     assert(session != NULL);
 
-    char reply[1024];
     xps_http_req_t *http_req = session->http_req;
+    xps_file_t *file = NULL;
+    u_int status_code = HTTP_INTERNAL_SERVER_ERROR;
 
-    if (http_req == NULL) {
-        session_set_response(session, "HTTP/1.1 400 Bad Request\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
-        return;
-    }
-
-    if (http_req->path == NULL) {
-        session_set_response(session, "HTTP/1.1 400 Bad Request\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
-        return;
-    }
-
-    char file_path[DEFAULT_BUFFER_SIZE];
-    int path_len;
-    if (strncmp(http_req->path, "/public/", sizeof("/public/") - 1) == 0) {
-        path_len = snprintf(file_path, sizeof(file_path), "%s", http_req->path + 1);
+    /*
+     * Validate the HTTP request.
+     */
+    if (http_req == NULL || http_req->path == NULL) {
+        status_code = HTTP_BAD_REQUEST;
     } else {
-        path_len = snprintf(file_path, sizeof(file_path), "public%s", http_req->path);
+        /*
+         * Construct the file path.
+         */
+        char file_path[DEFAULT_BUFFER_SIZE];
+
+        int path_len;
+
+        if (strncmp(http_req->path, "/public/", sizeof("/public/") - 1) == 0) {
+            path_len = snprintf(file_path, sizeof(file_path), "%s", http_req->path + 1);
+        } else {
+            path_len = snprintf(file_path, sizeof(file_path), "public%s", http_req->path);
+        }
+
+        if (path_len < 0 || (size_t)path_len >= sizeof(file_path)) {
+            status_code = HTTP_BAD_REQUEST;
+        } else {
+            /*
+             * Create the file instance.
+             */
+            int error;
+
+            file = xps_file_create(session->core, file_path, &error);
+
+            logger(LOG_DEBUG, "session_process_request()", "file_path: %s", file_path);
+
+            if (file == NULL) {
+                if (error == E_PERMISSION) {
+                    status_code = HTTP_FORBIDDEN;
+                } else if (error == E_NOTFOUND) {
+                    status_code = HTTP_NOT_FOUND;
+                } else {
+                    status_code = HTTP_INTERNAL_SERVER_ERROR;
+                }
+            } else {
+                /*
+                 * Create a pipe to transfer the file to the client.
+                 */
+                session->file = file;
+
+                if (xps_pipe_create(session->core, DEFAULT_PIPE_BUFF_THRESH, file->source, session->file_sink) == NULL) {
+                    logger(LOG_ERROR, "session_process_request()", "xps_pipe_create() failed");
+
+                    xps_pipe_source_destroy(file->source);
+                    file->source = NULL;
+
+                    xps_file_destroy(file);
+                    session->file = NULL;
+
+                    file = NULL;
+                    status_code = HTTP_INTERNAL_SERVER_ERROR;
+                } else {
+                    status_code = HTTP_OK;
+                }
+            }
+        }
     }
-    if (path_len < 0 || (size_t)path_len >= sizeof(file_path)) {
-        session_set_response(session, "HTTP/1.1 400 Bad Request\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
+
+    /*
+     * Create the HTTP response.
+     */
+    xps_http_res_t *http_res = xps_http_res_create(session->core, status_code);
+
+    if (http_res == NULL) {
+        logger(LOG_ERROR, "session_process_request()", "xps_http_res_create() failed");
         return;
     }
 
-    int error;
-    xps_file_t *file = xps_file_create(session->core, file_path, &error);
-    logger(LOG_DEBUG, "session_process_request()", "file_path: %s", file_path);
+    /*
+     * Add Content-Length and Content-Type headers.
+     */
+    char content_length[32];
 
-    if (file == NULL) {
-        if (error == E_PERMISSION)
-            snprintf(reply, sizeof(reply), "HTTP/1.1 403 Forbidden\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
-        else if (error == E_NOTFOUND)
-            snprintf(reply, sizeof(reply), "HTTP/1.1 404 Not Found\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
-        else
-            snprintf(reply, sizeof(reply), "HTTP/1.1 500 Internal Server Error\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
-        session_set_response(session, reply);
+    size_t file_size = file != NULL ? file->size : 0;
+
+    snprintf(content_length, sizeof(content_length), "%zu", file_size);
+
+    const char *content_type = (file != NULL && file->mime_type != NULL)
+                                   ? file->mime_type
+                                   : "application/octet-stream";
+
+    if (xps_http_set_header(&http_res->headers, "Content-Length", content_length) != OK ||
+        xps_http_set_header(&http_res->headers, "Content-Type", content_type) != OK) {
+        logger(LOG_ERROR, "session_process_request()", "failed to set HTTP response headers");
+        xps_http_res_destroy(http_res);
         return;
     }
 
-    session->file = file;
-    if (xps_pipe_create(session->core, DEFAULT_PIPE_BUFF_THRESH, file->source, session->file_sink) == NULL) {
-        logger(LOG_ERROR, "session_process_request()", "xps_pipe_create() failed");
-        xps_pipe_source_destroy(file->source);
-        file->source = NULL;
-        xps_file_destroy(file);
-        session->file = NULL;
-        session_set_response(session, "HTTP/1.1 500 Internal Server Error\r\nServer: eXpServer\r\nContent-Length: 0\r\n\r\n");
+    /*
+     * Serialize the HTTP response.
+     */
+    xps_buffer_t *response_buff = xps_http_res_serialize(http_res);
+
+    if (response_buff == NULL) {
+        logger(LOG_ERROR, "session_process_request()", "xps_http_res_serialize() failed");
+        xps_http_res_destroy(http_res);
         return;
     }
 
-    snprintf(reply, sizeof(reply),
-             "HTTP/1.1 200 OK\r\nServer: eXpServer\r\n"
-             "Access-Control-Allow-Origin: *\r\nContent-Length: %zu\r\n"
-             "Content-Type: %s\r\n\r\n",
-             file->size, file->mime_type ? file->mime_type : "application/octet-stream");
-    session_set_response(session, reply);
+    /*
+     * Store the serialized response in the session.
+     */
+    set_to_client_buff(session, response_buff);
+
+    /*
+     * Destroy the HTTP response instance.
+     */
+    xps_http_res_destroy(http_res);
 }

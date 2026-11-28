@@ -176,11 +176,13 @@ bool handle_pipes(xps_loop_t *loop) {
         
         if (pipe == NULL)
             continue;
+
         logger(LOG_DEBUG, "handle_pipes()",
        "pipe buffer length=%zu, source ready=%d, sink ready=%d",
        pipe->buff_list->len,
        pipe->source ? pipe->source->ready : -1,
        pipe->sink ? pipe->sink->ready : -1);
+
         /*Destroy the pipe if it has no source and sink and continue*/
         if (pipe->source == NULL && pipe->sink == NULL) {
             xps_pipe_destroy(pipe);
@@ -193,8 +195,6 @@ bool handle_pipes(xps_loop_t *loop) {
         }
         /*Pipe has sink AND sink is ready AND pipe is readable*/
         if (pipe->sink != NULL && pipe->sink->ready && xps_pipe_is_readable(pipe)) {
-            logger(LOG_DEBUG, "handle_pipes()",
-       "invoking sink handler");
             pipe->sink->handler_cb(pipe->sink);//call connection_sink_handler to read from pipe
         }
         /*Pipe has source and no sink*/
@@ -288,10 +288,6 @@ void handle_epoll_events(xps_loop_t *loop, int n_events) {
         logger(LOG_DEBUG, "handle_epoll_events()", "handling event no. %d", i + 1);
 
         struct epoll_event *event = &loop->epoll_events[i];
-        logger(LOG_DEBUG, "handle_epoll_events()",
-       "fd=%d, event flags=0x%x",
-       ((loop_event_t *)event->data.ptr)->fd,
-       event->events);
 
         loop_event_t *loop_event = event->data.ptr;
 

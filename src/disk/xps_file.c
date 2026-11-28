@@ -16,6 +16,7 @@ xps_file_t *xps_file_create(xps_core_t *core, const char *file_path, int *error)
 
     if (resolved_path == NULL && resolved_public != NULL &&
         strncmp(file_path, "public/", sizeof("public/") - 1) == 0) {
+
         size_t public_len = strlen(resolved_public);
         size_t file_name_len = strlen(file_path + sizeof("public/") - 1);
         char *public_file_path = malloc(public_len + file_name_len + 2);
@@ -27,6 +28,7 @@ xps_file_t *xps_file_create(xps_core_t *core, const char *file_path, int *error)
 
         snprintf(public_file_path, public_len + file_name_len + 2, "%s/%s",
                  resolved_public, file_path + sizeof("public/") - 1);
+                 
         resolved_path = realpath(public_file_path, NULL);
         free(public_file_path);
     }

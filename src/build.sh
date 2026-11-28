@@ -7,6 +7,7 @@ gcc -g -o xps main.c \
     disk/xps_file.c\
     http/xps_http.c \
     http/xps_http_req.c \
+    http/xps_http_res.c \
     network/xps_connection.c \
     network/xps_listener.c \
     network/xps_upstream.c \
